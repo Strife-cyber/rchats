@@ -1,40 +1,24 @@
-use tokio::net::TcpStream;
-use tokio::io::{AsyncReadExt, AsyncWriteExt};
-use std::error::Error;
-use std::io::{self, BufRead};
+use tokio_tungstenite::connect_async;
+use futures_util::{SinkExt, StreamExt};
+
 #[tokio::main]
-async fn main() -> Result<(), Box<dyn Error>> {
-    let stream = TcpStream::connect("127.0.0.1:8080").await?;
-    println!("Connected to server as {:?}", stream);
+async fn main() -> anyhow::Result<()> {
+    let url = "ws://127.0.0.1:8080"; // use &str instead of Url
 
-    let (mut reader, mut writer) = stream.into_split();
+    let (mut ws_stream, _) = connect_async(url).await?;
+    println!("Connected to server");
 
-    // Task 1: read from server
-    tokio::spawn(async move {
-        let mut buf = [0u8; 1024];
-        loop {
-            match reader.read(&mut buf).await {
-                Ok(0) => {
-                    println!("Server closed connection");
-                    return;
-                }
-                Ok(n) => {
-                    print!("{}", String::from_utf8_lossy(&buf[..n]));
-                }
-                Err(e) => {
-                    eprintln!("Read error: {}", e);
-                    return;
-                }
-            }
-        }
-    });
+    // Send auth message
+    ws_stream
+        .send(tungstenite::Message::Text(
+            r#"{"type":"AUTH","token":"secret"}"#.into(),
+        ))
+        .await?;
 
-    // Task 2: send stdin to server
-    let stdin = io::stdin();
-    for line in stdin.lock().lines() {
-        let line = line?;
-        writer.write_all(line.as_bytes()).await?;
-        writer.write_all(b"\n").await?;
+    // Receive messages
+    while let Some(msg) = ws_stream.next().await {
+        let msg = msg?;
+        println!("Received: {}", msg);
     }
 
     Ok(())
